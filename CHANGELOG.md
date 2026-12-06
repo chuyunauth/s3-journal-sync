@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Use the letters-only Obsidian plugin ID `bucket-journal-sync`. The display name, code behavior, bucket layout, and sync protocol are unchanged.
+- Document how to rename the existing plugin directory without losing local state.
+
 ## 0.7.0 — Community release candidate
 
 - Remove Obsidian configuration-directory sync (including old opt-ins); preserve config files and remote history.

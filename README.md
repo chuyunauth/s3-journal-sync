@@ -4,12 +4,16 @@ Desktop-only Obsidian sync for a private S3-compatible bucket. It uses a replaya
 
 ## 使用方法
 
-1. 先备份你的笔记库，并用测试库安装。把 `s3-journal-sync` 目录放到测试库的配置目录下的 `plugins/` 里，再在 Obsidian 启用。0.7.0 是社区提交候选版，仅声明支持桌面端，最低 Obsidian 版本为 1.11.4。
+1. 先备份你的笔记库，并用测试库安装。把 `bucket-journal-sync` 目录放到测试库的配置目录下的 `plugins/` 里，再在 Obsidian 启用。0.7.1 是社区提交候选版，仅声明支持桌面端，最低 Obsidian 版本为 1.11.4。
 2. 填写自己的 HTTPS S3 终结点、存储桶、访问密钥 ID 和机密访问密钥。桶名默认留空，R2 的区域通常填 `auto`；请用你选定的私有桶。测试连接只列桶，不写入。
 3. 第一台设备先点「预览同步」，确认文件范围后点「立即同步」。第二台设备用空测试库连接同一私有桶。先备份各端已有笔记，不用一个空库覆盖另一个库。
 4. 在存储桶根目录浏览文件。根目录只是展示副本，不要在控制台编辑它。要重新生成缺失的展示文件，运行「完整检查并同步」，不要删除标记或历史。
 5. 默认单轮最多处理 99 个不同文件或目录的删除；超过就停止，不弹窗放行。保留已有保存的上限。日常自动同步默认关闭，可选每 1、10 或 30 分钟。
 6. 从 0.6.0 同库升级只替换插件文件、保留 `data.json`。原来的 V2 桶按旧协议继续使用，不迁移；新空桶会使用 V3 增量索引，新旧版本不可混用同一个 V3 桶。若想测请求降耗，请用新空桶。
+
+## 从旧测试版升级
+
+0.7.1 将 Obsidian 插件 ID 改为 `bucket-journal-sync`，显示名称不变。同一笔记库升级时，先关闭 Obsidian，备份插件目录，再把旧的 `plugins/s3-journal-sync` 目录改名为 `plugins/bucket-journal-sync`，用新版的三个安装文件覆盖旧文件。保留 `data.json` 和缓存，重开后重新启用插件；不要同时启用两个版本，不要改桶或清空远端。
 
 ## Privacy, access and data
 
@@ -38,4 +42,4 @@ npm run build
 npm test
 ```
 
-The installation files are `main.js`, `manifest.json` and `styles.css`. Source license and bundled dependency notices are in `LICENSE` and `THIRD-PARTY-NOTICES.txt`. See [SUBMISSION.md](SUBMISSION.md) for the review checklist. This candidate was built from a clean source archive and covered by automated tests; public review and real-app validation of 0.7.0 are still pending.
+The installation files are `main.js`, `manifest.json` and `styles.css`. Source license and bundled dependency notices are in `LICENSE` and `THIRD-PARTY-NOTICES.txt`. See [SUBMISSION.md](SUBMISSION.md) for the review checklist. This candidate was built from a clean source archive and covered by automated tests; public review and real-app validation of 0.7.1 are still pending.
