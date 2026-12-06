@@ -1,4 +1,22 @@
-/* Offset only plugin-owned toasts, without moving Obsidian's other notices. */
+/* Put the offset in normal layout so the notice is not shifted outside its stack. */
+.notice.journal-sync-notice,
 .journal-sync-notice {
-  translate: 0 calc(22px + 2.5rem);
+  --journal-sync-notice-offset: clamp(0px, calc(100dvh - 240px), calc(22px + 2.5rem));
+  margin-block-start: var(--journal-sync-notice-offset);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: min(100%, calc(100vw - 2rem));
+  max-block-size: max(3rem, calc(100dvh - var(--journal-sync-notice-offset) - 4rem));
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.journal-sync-notice .journal-sync-notice-message {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
 }

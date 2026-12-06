@@ -92,24 +92,24 @@ export class Mirror {
     }
     const old=await this.json(LOCK);
     this.validLock(old);
-    if(old?.value.busy)throw Error('另一台设备正在更新 R2 目录，或上次意外中断。若持续提示，请确认所有设备停止同步后再解除目录锁');
+    if(old?.value.busy)throw Error('另一台设备正在更新 云端文件目录，或上次意外中断。若持续提示，请确认所有设备停止同步后再解除目录锁');
     const id=crypto.randomUUID();
     const locked=await this.set(LOCK,{v:1,id,busy:true},old?.etag);
     try{const latest=await load();return await this.update(latest.files,blob,latest.revision,verify);}
     finally{await this.set(LOCK,{v:1,id:crypto.randomUUID(),busy:false},locked,true);}
   }
   validateIndex(state){
-    if(!state||state.v!==(this.r.protocol===3?2:1)||!Array.isArray(state.rows))throw Error('R2 镜像索引无效');
+    if(!state||state.v!==(this.r.protocol===3?2:1)||!Array.isArray(state.rows))throw Error('云端文件目录索引无效');
     const m=new Map();
     for(const row of state.rows){
-      if(!Array.isArray(row)||row.length!==3||!mirrorPathOK(row[0])||!HEX.test(row[1])||!strongTag(row[2])||strongTag(row[2])!==row[2]||m.has(row[0]))throw Error('R2 镜像索引项无效');
+      if(!Array.isArray(row)||row.length!==3||!mirrorPathOK(row[0])||!HEX.test(row[1])||!strongTag(row[2])||strongTag(row[2])!==row[2]||m.has(row[0]))throw Error('云端文件目录索引项无效');
       m.set(row[0],{h:row[1],etag:row[2]});
     }
-    if(state.revision!==null&&!HEX.test(state.revision))throw Error('R2 镜像版本无效');
+    if(state.revision!==null&&!HEX.test(state.revision))throw Error('云端文件目录版本无效');
     const valid=x=>Array.isArray(x)&&x.length===2&&mirrorPathOK(x[0])&&(x[1]===null||HEX.test(x[1]));
     if(state.pending!==null){
-      if(state.v===1&&!valid(state.pending))throw Error('R2 镜像恢复点无效');
-      if(state.v===2&&(!Array.isArray(state.pending)||!state.pending.every(valid)||new Set(state.pending.map(x=>x[0])).size!==state.pending.length))throw Error('R2 镜像批量恢复点无效');
+      if(state.v===1&&!valid(state.pending))throw Error('云端文件目录恢复点无效');
+      if(state.v===2&&(!Array.isArray(state.pending)||!state.pending.every(valid)||new Set(state.pending.map(x=>x[0])).size!==state.pending.length))throw Error('云端文件目录批量恢复点无效');
     }
     return m;
   }
@@ -123,7 +123,7 @@ export class Mirror {
         if(f.hash!==await hash(enc('')))throw Error('目录标记内容不正确：'+folder);
       }else if(!allowed(f.path,this.configDir,[]))continue;
       const p=checkedPath(folder!==null?folder+'/':f.path), k=keyPath(folder??p);
-      if(seen.has(k))throw Error('两个文件在 R2 镜像里会同名，未更新目录：'+p);
+      if(seen.has(k))throw Error('两个文件在 云端文件目录里会同名，未更新目录：'+p);
       if(!HEX.test(f.hash))throw Error('镜像正文哈希无效');
       seen.add(k);target.set(p,f.hash);
     }
@@ -140,7 +140,7 @@ export class Mirror {
     const visible=(await this.r.list(VIEW)).filter(key=>!key.startsWith(META_PREFIX));
     for(const k of visible){
       const path=k.slice(VIEW.length);
-      if(!entries.has(path)&&state.pending?.[0]!==path)throw Error('R2 桶根有非插件管理的对象，未覆盖：'+path);
+      if(!entries.has(path)&&state.pending?.[0]!==path)throw Error('存储桶根目录有非插件管理的对象，未覆盖：'+path);
     }
     if(!saved)await record(null);
     if(state.pending){
@@ -171,22 +171,22 @@ export class Mirror {
       const head=await this.r.req('HEAD',key);
       if(head.status!==404){
         this.r.status(head,'核对镜像文件');
-        if(!known||await this.currentTag(key,head,'核对镜像文件')!==known.etag)throw Error('R2 镜像文件被外部修改，未覆盖：'+path);
+        if(!known||await this.currentTag(key,head,'核对镜像文件')!==known.etag)throw Error('云端文件目录文件被外部修改，未覆盖：'+path);
         if(known.h===h)continue;
       }
       const body=await blob(h);
       if(await hash(body)!==h)throw Error('镜像正文校验失败：'+path);
       await record([path,h]);
       const reply=await this.r.req('PUT',key,null,body,{...condition(head.status===404?null:known.etag),'content-type':type(path)});
-      this.r.status(reply,'写入 R2 镜像文件',[200,201,204]);
-      entries.set(path,{h,etag:tag(reply)??await this.verifyVersion(key,body,'写入 R2 镜像文件 '+path)});await record(null);written++;
+      this.r.status(reply,'写入 云端文件目录文件',[200,201,204]);
+      entries.set(path,{h,etag:tag(reply)??await this.verifyVersion(key,body,'写入 云端文件目录文件 '+path)});await record(null);written++;
     }
     for(const [path,known] of [...entries]){
       if(target.has(path))continue;
       const key=VIEW+checkedPath(path), head=await this.r.req('HEAD',key);
       if(head.status!==404){
         this.r.status(head,'核对待移除的镜像文件');
-        if(await this.currentTag(key,head,'核对待移除的镜像文件')!==known.etag)throw Error('R2 镜像文件被外部修改，未移除：'+path);
+        if(await this.currentTag(key,head,'核对待移除的镜像文件')!==known.etag)throw Error('云端文件目录文件被外部修改，未移除：'+path);
         await record([path,null]);
         const reply=await this.r.req('DELETE',key);
         this.r.status(reply,'移除旧路径的镜像副本',[200,204,404]);removed++;
@@ -207,7 +207,7 @@ export class Mirror {
       etag=await this.set(INDEX_BATCH,{v:2,rows,pending,revision:version},etag);
     };
     const visible=new Set((await this.r.list('')).filter(k=>!k.startsWith(META_PREFIX)));
-    for(const key of visible)if(!entries.has(key)&&!recovering.has(key))throw Error('R2 桶根有非插件管理的对象，未覆盖：'+key);
+    for(const key of visible)if(!entries.has(key)&&!recovering.has(key))throw Error('存储桶根目录有非插件管理的对象，未覆盖：'+key);
     // Adopt only results that match the persisted intent. Don't overwrite
     // third-party modifications when resuming a partially applied batch.
     for(const [key,h] of recovering){
@@ -229,9 +229,9 @@ export class Mirror {
       const head=await this.r.req('HEAD',checkedPath(key));
       let prev=null;
       if(head.status!==404){
-        this.r.status(head,'核对 R2 展示对象');
-        prev=await this.currentTag(key,head,'核对 R2 展示对象');
-        if(!prior||prev!==prior.etag)throw Error('R2 镜像文件被外部修改，未覆盖：'+key);
+        this.r.status(head,'核对 云端展示对象');
+        prev=await this.currentTag(key,head,'核对 云端展示对象');
+        if(!prior||prev!==prior.etag)throw Error('云端文件目录文件被外部修改，未覆盖：'+key);
         if(prior.h===h)continue;
       }
       actions.push({key,h,prev});
@@ -242,7 +242,7 @@ export class Mirror {
       if(head.status===404){entries.delete(key);continue;}
       this.r.status(head,'核对待移除的展示对象');
       const prev=await this.currentTag(key,head,'核对待移除的展示对象');
-      if(prev!==prior.etag)throw Error('R2 镜像文件被外部修改，未移除：'+key);
+      if(prev!==prior.etag)throw Error('云端文件目录文件被外部修改，未移除：'+key);
       actions.push({key,h:null,prev});
     }
     if(actions.length)await record(actions.map(a=>[a.key,a.h]),null);
@@ -252,14 +252,14 @@ export class Mirror {
         const body=await blob(h);
         if(await hash(body)!==h)throw Error('镜像正文校验失败：'+key);
         const r=await this.r.req('PUT',key,null,body,{...condition(prev),'content-type':type(key)});
-        this.r.status(r,'写入 R2 展示文件',[200,201,204]);
+        this.r.status(r,'写入 云端展示文件',[200,201,204]);
         entries.set(key,{h,etag:tag(r)??await this.verifyVersion(key,body,'核对已写的展示文件 '+key)});
         written++;
       }else{
         const latest=await this.r.req('HEAD',key);
         if(latest.status!==404){
           this.r.status(latest,'核对待删除的镜像副本');
-          if(await this.currentTag(key,latest,'核对待删除的镜像副本')!==prev)throw Error('R2 镜像文件被外部修改，未移除：'+key);
+          if(await this.currentTag(key,latest,'核对待删除的镜像副本')!==prev)throw Error('云端文件目录文件被外部修改，未移除：'+key);
           const r=await this.r.req('DELETE',key);
           this.r.status(r,'移除旧路径的镜像副本',[200,204,404]);
           removed++;

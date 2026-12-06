@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.3
+
+- Refine Simplified Chinese settings, storage guidance and errors for release.
+- Remove redundant progress messages and the preview-ready toast; retain action results and safety warnings.
+
+## 0.7.2
+
+- Keep the top-right offset in layout; make plugin notices wrap and bound tall messages to the visible window.
+- The read-only connection test reports whether a bucket is empty, recognized, or not safe to join. No change to the sync protocol or automatic import policy.
+
 ## 0.7.1
 
 - Use the letters-only Obsidian plugin ID `bucket-journal-sync`. The display name, code behavior, bucket layout, and sync protocol are unchanged.

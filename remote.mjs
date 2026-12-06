@@ -59,9 +59,16 @@ export class Remote {
     else if(r.status===404||code==='NoSuchBucket')help='：未找到资源，请检查存储桶和终结点';
     throw Error(what+'失败（S3 HTTP '+r.status+'）'+help);
   }
-  async testConnection(){
-    await this.list('',1);
-    return '连接成功：可列出此存储桶；未测试写入';
+  async testConnection(bound=false,expected){
+    const nonempty=(await this.list('',1)).length>0;
+    const prefix='连接成功：';
+    if(!nonempty&&!bound)return prefix+'空桶，可在首次同步时初始化；未验证写入权限';
+    try{
+      const exists=await this.inspect(bound,expected,nonempty);
+      return prefix+(exists?'已识别此插件的同步记录，可加入同步；未验证写入权限':'空桶，可在首次同步时初始化；未验证写入权限');
+    }catch(e){
+      return prefix+'暂不能同步。'+e.message;
+    }
   }
   async listObjectTag(key){
     const r=await this.req('GET','',{'list-type':'2',prefix:key,'max-keys':'2'});
@@ -86,11 +93,11 @@ export class Remote {
       const get=(root,name)=>root.getElementsByTagNameNS('*',name)[0]?.textContent;
       for(const n of xml.getElementsByTagNameNS('*','Contents')){
         const key=get(n,'Key');
-        if(!key?.startsWith(prefix)) throw Error('S3 列表返回前缀外对象');
+        if(!key?.startsWith(prefix)) throw Error('存储服务返回了请求范围以外的对象，已停止同步');
         found.push(key);
       }
       const more=get(xml,'IsTruncated');
-      if(more!=='true' && more!=='false') throw Error('S3 列表缺少分页状态');
+      if(more!=='true' && more!=='false') throw Error('存储服务未返回完整的分页信息，已停止同步');
       if(max || more==='false') break;
       token=get(xml,'NextContinuationToken');
       if(!token || seen.has(token)) throw Error('S3 分页不完整，未应用同步');
@@ -107,7 +114,7 @@ export class Remote {
     if(value?.format!=='s3-journal-root-v3'||!(value.tail===null||UUID.test(value.tail)))throw Error('远端索引头版本无效');
     return {...value,etag:writeTag(r.headers.etag),bytes:r.bytes};
   }
-  async inspect(bound=false,expected){
+  async inspect(bound=false,expected,knownNonempty){
     if(expected!==2){
       this.head=await this.readHead();
       if(this.head){this.protocol=3;return true;}
@@ -116,7 +123,7 @@ export class Remote {
     const r=await this.req('GET',this.prefix+FORMAT_KEY);
     if(r.status===404){
       if(bound)throw Error('已绑定的桶缺少同步标记，已停止。不要清桶或补写标记，请先检查备份');
-      if((await this.list('',1)).length)throw Error('这个桶非空且没有同步标记；请使用空测试桶');
+      if(knownNonempty??((await this.list('',1)).length>0))throw Error('这个桶非空，但没有本插件的同步标记。不会导入、覆盖或删除现有对象；请新建一个专用空桶。');
       this.protocol=3;return false;
     }
     this.status(r,'读取同步标记');

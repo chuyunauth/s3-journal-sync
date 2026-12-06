@@ -1,6 +1,6 @@
 {
   "name": "s3-journal",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "description": "Obsidian S3-only sync with a vault-bound journal",
   "main": "main.js",
   "scripts": {

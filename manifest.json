@@ -1,9 +1,9 @@
 {
   "id": "bucket-journal-sync",
   "name": "S3 Journal Sync",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "minAppVersion": "1.11.4",
-  "description": "S3-only sync with an operation journal and version history.",
+  "description": "Sync notes, attachments, and folders to a private S3-compatible bucket and keep version history.",
   "author": "Yang Li",
   "isDesktopOnly": true
 }

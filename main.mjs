@@ -11,7 +11,13 @@ const DEFAULT_PREFIX=META_PREFIX.slice(0,-1);
 const defaults={endpoint:'',region:'auto',bucket:'',prefix:DEFAULT_PREFIX,pathStyle:true,deleteLimit:99,autoMinutes:0};
 const INTERVALS=[0,1,10,30];
 const own=(o,k)=>Object.hasOwn(o,k);
-const fail=e=>new Notice('同步：'+(e?.message??'操作失败'),12000);
+const pluginNotice=(message,duration)=>{
+  const n=new Notice(message,duration);
+  n.containerEl?.classList.add('journal-sync-notice');
+  n.messageEl?.classList.add('journal-sync-notice-message');
+  return n;
+};
+const fail=e=>pluginNotice('同步：'+(e?.message??'操作失败'),12000);
 const clone=o=>JSON.parse(JSON.stringify(o));
 const MAX=64*1024*1024;
 const ANCHOR_KEY='s3-journal-sync-vault-anchor-v2';
@@ -20,7 +26,7 @@ const printable=e=>String(e?.message??'操作失败').replace(/[\u0000-\u001f]+/
 const labels={edit:'发布版本记录',move:'移动',delete:'删除',update:'更新',download:'下载'};
 const atLabel=ms=>new Date(ms).toLocaleString();
 const runStatus={success:'成功',failed:'失败',blocked:'已停止',preview:'预览',running:'进行中',interrupted:'已中断',warning:'已同步，目录待更新',partial:'文件已同步，空目录清理未完成'};
-const phaseNames={remote:'远端检查',local:'本地检查与计划',transfer:'传输与应用',mirror:'更新 R2 目录',total:'总耗时'};
+const phaseNames={remote:'远端检查',local:'本地检查与计划',transfer:'传输与应用',mirror:'更新云端文件目录',total:'总耗时'};
 const timingLabel=r=>r.ms?Object.entries(phaseNames).map(([k,name])=>name+' '+Math.round(r.ms[k]??0)+' 毫秒').join('，'):'';
 const statsLabel=r=>'检查 '+r.checked+' 个，跳过 '+r.skipped+' 个；实际上传正文 '+r.uploaded+' 份，下载正文 '+r.downloaded+' 份，复用 '+r.referenced+' 次';
 
@@ -49,11 +55,11 @@ class Settings extends PluginSettingTab {
     const p=this.p, c=p.state.config;
     this.containerEl.empty();
     this.containerEl.createEl('h2',{text:'S3 Journal Sync'});
-    this.containerEl.createEl('p',{text:'一个存储桶对应一个笔记库。使用同一个桶即可加入同一同步库。笔记按原路径显示在桶根，密钥只留本机。'});
-    for(const [key,label,placeholder] of [['endpoint','终结点','https://s3.us-east-1.amazonaws.com'],['region','区域','R2 通常填 auto'],['bucket','存储桶','新建空桶']]){
-      new Setting(this.containerEl).setName(label).setDesc(key==='bucket'?'手动填写你要连接的存储桶，不预填。':'').addText(t=>t.setPlaceholder(placeholder).setValue(c[key]).setDisabled(p.state.bound||p.netBusy).onChange(v=>{if(p.state.bound||p.netBusy)return;p.state.config[key]=v.trim();p.queue(()=>p.save()).catch(fail);}));
+    this.containerEl.createEl('p',{text:'每个笔记库使用一个专用存储桶。其他设备连接同一个桶即可加入同步。文件按原路径显示在存储桶根目录，访问密钥仅保存在本机。'});
+    for(const [key,label,placeholder] of [['endpoint','终结点 URL','https://s3.us-east-1.amazonaws.com'],['region','区域','Cloudflare R2：auto'],['bucket','存储桶名称','输入存储桶名称']]){
+      new Setting(this.containerEl).setName(label).setDesc(key==='bucket'?'首次设置请使用专用空桶；添加设备时请填写已同步的存储桶名称。':'').addText(t=>t.setPlaceholder(placeholder).setValue(c[key]).setDisabled(p.state.bound||p.netBusy).onChange(v=>{if(p.state.bound||p.netBusy)return;p.state.config[key]=v.trim();p.queue(()=>p.save()).catch(fail);}));
     }
-    this.containerEl.createEl('p',{text:'R2 请使用「为 S3 客户端使用以下凭据」下的密钥，不要填 Cloudflare API 的令牌值。'});
+    this.containerEl.createEl('p',{text:'使用 Cloudflare R2 时，请填写为 S3 客户端提供的访问密钥 ID 和机密访问密钥，不要填写 Cloudflare API 令牌值。'});
     for(const [key,label] of [['access','访问密钥 ID'],['secret','机密访问密钥'],['token','会话令牌（可选）']]){
       new Setting(this.containerEl).setName(label).addText(t=>{
         t.inputEl.type='password';
@@ -61,19 +67,19 @@ class Settings extends PluginSettingTab {
       });
     }
     new Setting(this.containerEl).setName('定时同步')
-      .setDesc('首次手动同步后生效。仅在 Obsidian 运行时工作；同一时间只跑一轮。')
+      .setDesc('首次完成笔记库绑定后生效，仅在 Obsidian 运行时执行。')
       .addDropdown(d=>d.addOptions({'0':'关闭','1':'每 1 分钟','10':'每 10 分钟','30':'每 30 分钟'}).setValue(String(c.autoMinutes??0)).onChange(v=>p.queue(async()=>{
         const n=Number(v);if(!INTERVALS.includes(n))return;
         p.state.config.autoMinutes=n;await p.save();p.configureTimer();
       }).catch(fail)));
-    new Setting(this.containerEl).setName('单轮删除上限').setDesc('默认最多 99 个不同文件。超过上限直接停下，不弹确认框；可设置为 1–5000。')
+    new Setting(this.containerEl).setName('单轮删除上限').setDesc('每轮同步允许删除的文件和文件夹数量。默认为 99，可设为 1–5000；超过上限时不执行该轮同步。')
       .addText(t=>{t.inputEl.type='number';t.inputEl.min='1';t.inputEl.max='5000';t.setValue(String(c.deleteLimit)).onChange(v=>{
         const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=5000)p.queue(async()=>{p.state.config.deleteLimit=n;await p.save();}).catch(fail);
       });});
-    new Setting(this.containerEl).setName('测试连接').setDesc('只测试列出此存储桶，不测试写入。').addButton(b=>b.setButtonText('测试连接').onClick(async()=>{
+    new Setting(this.containerEl).setName('测试连接').setDesc('检查能否读取存储桶及其同步状态，不写入数据，也不更改绑定。').addButton(b=>b.setButtonText('测试连接').onClick(async()=>{
       b.setDisabled(true);try{await p.testConnection();}finally{b.setDisabled(false);}
     }));
-    if(p.state.bound)new Setting(this.containerEl).setName('解除目录锁').setDesc('仅在 R2 文件目录持续提示上次中断，且所有设备都已停止同步时使用。不会删除任何文件。')
+    if(p.state.bound)new Setting(this.containerEl).setName('解除目录锁').setDesc('仅在云端文件目录持续提示被占用，且所有设备均已停止同步时使用。不会删除文件。')
       .addButton(b=>b.setButtonText('解除目录锁').onClick(()=>p.confirmUnlock()));
     new Setting(this.containerEl).setName('预览和同步历史').addButton(b=>b.setButtonText('预览同步').onClick(()=>p.sync(true)))
       .addButton(b=>b.setButtonText('同步历史').onClick(()=>p.queue(()=>p.openLogs()).catch(fail)));
@@ -83,7 +89,7 @@ export default class S3Journal extends Plugin {
   async onload(){
     this.active=true;
     const adapter=this.app.vault.adapter;
-    if(!Platform.isDesktopApp||typeof FileSystemAdapter!=='function'||!(adapter instanceof FileSystemAdapter))throw Error('这版只支持 Obsidian 桌面端');
+    if(!Platform.isDesktopApp||typeof FileSystemAdapter!=='function'||!(adapter instanceof FileSystemAdapter))throw Error('此插件仅支持 Obsidian 桌面端。');
     this.nativeFS=require('node:fs/promises');
     this.nativePath=require('node:path');
     this.boundary=await VaultBoundary.create(adapter.getBasePath(),this.nativeFS,this.nativePath);
@@ -98,7 +104,7 @@ export default class S3Journal extends Plugin {
     // but never use its device token, configuration, or cached files.
     this.v1Backup=initial?.v===1&&!own(initial,'format')?initial:null;
     this.oldLayoutBackup=initial?.format===2&&!reuse?initial:null;
-    if(initial&&!reuse)new Notice('未沿用旧绑定。0.6 请连接新空测试桶，不会迁移或清空旧桶。',10000);
+    if(initial&&!reuse)pluginNotice('未载入原有的同步绑定。请核对当前笔记库和存储桶。插件不会自动迁移或清空存储桶。',10000);
     this.tail=Promise.resolve();this.netBusy=false;this.suppressed=new Map();
     this.dirty=new Map();this.eventSeq=0;this.verifyOnNext=true;this.removedDirs=new Map();
     this.cacheDir=this.manifest.dir+'/sync-blobs-'+this.state.device;this.configDir=this.app.vault.configDir;
@@ -184,11 +190,11 @@ export default class S3Journal extends Plugin {
       if(r.ms)lines.push(inert(timingLabel(r)));
       if(r.cache)lines.push(inert('本地实读 '+r.cache.reads+' 个，哈希复用 '+r.cache.hits+' 次；新取远端操作 '+r.cache.remoteFetched+' 条，重放 '+r.cache.replayed+' 个文件'));
       if(r.error)lines.push(inert(r.error));
-      if(r.mirrorError)lines.push(inert('R2 文件目录未更新：'+r.mirrorError));
+      if(r.mirrorError)lines.push(inert('云端文件目录未更新：'+r.mirrorError));
       if(r.folderIssues)lines.push(inert('空目录清理失败 '+r.folderIssues+' 个，见下方错误。'));
       if(r.draftIssues)lines.push(inert('有未保存改动暂缓应用 '+r.draftIssues+' 个。'));
       if(r.classA!==undefined)lines.push(inert('插件发出的 R2 请求：A 类 '+r.classA+'，B 类 '+r.classB+'，免费类 '+r.free+'（按发送计，包括重试；不等同账单）'));
-      if(r.mirror)lines.push(inert('R2 文件目录：写入 '+r.mirror.written+' 个，移除 '+r.mirror.removed+' 个旧副本'));
+      if(r.mirror)lines.push(inert('云端文件目录：写入 '+r.mirror.written+' 个，移除 '+r.mirror.removed+' 个旧副本'));
       for(const row of r.rows)lines.push(inert(row));
       if(r.more)lines.push(inert('另有 '+r.more+' 项略'));
       lines.push('');
@@ -213,7 +219,7 @@ export default class S3Journal extends Plugin {
   confirmUnlock(){
     new Lines(this.app,'解除目录锁',[
       '请先暂停所有设备的定时同步，并确认没有设备正在运行手动同步。',
-      '仅重置 R2 展示目录的占用状态，不修改正文、标记或历史。',
+      '仅解除云端文件目录锁，不修改同步内容、标记或版本历史。',
     ],()=>this.repairMirrorLock().catch(fail),'确认所有设备已停止，解除锁').open();
   }
   async repairMirrorLock(){
@@ -227,7 +233,7 @@ export default class S3Journal extends Plugin {
         const cleared=await new Mirror(r,this.configDir).clearStaleLock();
         delete this.state.mirrorConfirmed;
         await this.save();
-        new Notice(cleared?'目录锁已解除，请再点一次「立即同步」':'没有待解除的目录锁',9000);
+        pluginNotice(cleared?'目录锁已解除。请选择「立即同步」。':'没有待解除的目录锁',9000);
         return cleared;
       });
     }finally{this.netBusy=false;}
@@ -254,11 +260,11 @@ export default class S3Journal extends Plugin {
     this.bar.setAttribute('title','上次成功：'+last);
   }
   async testConnection(){
-    if(this.netBusy)return new Notice('正在同步，请稍后测试连接');
-    const notice=new Notice('正在测试 S3 连接…',0);
-    try{notice.setMessage(await this.remote().testConnection());}
-    catch(e){notice.setMessage('连接失败：'+printable(e));}
-    this.dismissLater(notice,8500);
+    if(this.netBusy)return pluginNotice('同步进行中，暂无法测试连接。');
+    let message;
+    try{message=await this.remote().testConnection(this.state.bound,this.state.config.cloudProtocol);}
+    catch(e){message='连接失败：'+printable(e);}
+    if(this.active)pluginNotice(message,8500);
   }
   dismissLater(notice,ms){
     const timer=setTimeout(()=>{this.noticeTimers?.delete(timer);notice.hide();},ms);
@@ -398,7 +404,7 @@ export default class S3Journal extends Plugin {
     if(result?.error){if(this.active)fail(result.error);return;}
     if(!result?.bytes) return; // A file observation may have raced a rename; never infer deletion.
     const bytes=result.bytes;
-    if(bytes.byteLength>MAX) throw Error('附件超出测试版 64 MiB 上限：'+path);
+    if(bytes.byteLength>MAX) throw Error('附件超过 64 MiB 大小限制：'+path);
     const h=await hash(bytes), existing=this.matching(path);
     if(existing?.[1].hash===h) return;
     await this.keep(h,bytes);
@@ -411,7 +417,7 @@ export default class S3Journal extends Plugin {
     const stat=await this.adapter().stat(p);
     if(!stat) return null;
     if(stat.type!=='file') throw Error('路径已被文件夹占用：'+p);
-    if(stat.size>MAX) throw Error('文件超过测试版 64 MiB 上限：'+p);
+    if(stat.size>MAX) throw Error('文件超过 64 MiB 大小限制：'+p);
     const bytes=new Uint8Array(await this.adapter().readBinary(p));
     return {bytes,hash:await hash(bytes)};
   }
@@ -428,7 +434,7 @@ export default class S3Journal extends Plugin {
     try{
       existing=await r.inspect(state.bound,state.config.cloudProtocol);
       state.config.cloudProtocol=r.protocol;
-      if(!existing && (Object.keys(state.remote).length||Object.keys(state.local).length&&!state.pending.length)) throw Error('S3 同步标记不见了，已停止');
+      if(!existing && (Object.keys(state.remote).length||Object.keys(state.local).length&&!state.pending.length)) throw Error('缺少云端同步标记，已停止同步。');
       ops=existing?await r.readOps(state.remote,state.cloudCursor??null,{audit:force}):[];
       if(r.protocol===3)state.cloudCursor=r.head?.tail??null;
       scanStats.remoteFetched=ops.filter(o=>!own(state.remote,o.id)).length;
@@ -519,9 +525,9 @@ export default class S3Journal extends Plugin {
         if(local&&local.hash!==prior.hash)throw Error('文件在同步期间已改动：'+from);
         const toCurrent=from===f.path?local:await inspector.scan(f.path);
         if(toCurrent&&from!==f.path) throw Error('目标路径已被别的文件占用：'+f.path);
-        if(from&&from!==f.path&&keyPath(from)===keyPath(f.path))throw Error('测试版暂不自动应用仅大小写不同的改名：'+from);
+        if(from&&from!==f.path&&keyPath(from)===keyPath(f.path))throw Error('不支持仅改变文件名大小写的重命名：'+from);
         if(from===f.path&&local?.hash===f.hash)continue;
-        const bytes=await get(f.hash);if(bytes.byteLength>MAX)throw Error('远程文件超过测试版 64 MiB 上限：'+f.path);
+        const bytes=await get(f.hash);if(bytes.byteLength>MAX)throw Error('远程文件超过 64 MiB 大小限制：'+f.path);
         actions.push({kind:local&&from!==f.path?'move':local?'update':'download',id:f.id,from:local?from:null,to:f.path,old:local?.hash??null,hash:f.hash,merged:!!f.merged});
       }
       const pending=[...state.pending], lines=[...pending.map(o=>this.operationLabel(o)),...actions.map(a=>({delete:'移入回收站',move:'移动',update:'更新',download:'下载'}[a.kind]+'：'+(a.from??a.to)+(a.kind==='move'?' → '+a.to:'')))];
@@ -550,15 +556,9 @@ export default class S3Journal extends Plugin {
     const auto=source==='timer';
     let note;
     const show=(message)=>{note?.setMessage(message);};
-    const notice=(message,duration)=>{
-      const n=new Notice(message,duration);
-      n.containerEl?.classList.add('journal-sync-notice');
-      return n;
-    };
     if(!auto){
       this.currentNotice?.hide();
-      note=notice(preview?'正在准备同步预览…':'正在检查变更…',0);
-      this.currentNotice=note;
+      this.currentNotice=note=preview?undefined:pluginNotice('正在同步…',0);
     }
     if(!preview)this.updateBar(true);
     return this.queue(async()=>{
@@ -583,15 +583,14 @@ export default class S3Journal extends Plugin {
         for(const path of p.canceled.paths)this.row(run,'跳过：未同步的编辑已改回原样 · '+path);
         if(preview){
           for(const line of p.lines)this.row(run,'预计 '+line);
-          const lines=p.lines.length?[...p.lines]:['没有文件变更。'];
+          const lines=p.lines.length?[...p.lines]:['没有需要同步的变更。'];
           if(over)lines.unshift('当前删除量超出安全上限。「立即同步」会停止。');
           new Lines(this.app,'同步预览',lines).open();
-          run.result='preview';summary='同步预览已就绪';show(summary);
+          run.result='preview';
         }else if(over){
           run.result='blocked';run.error='本轮涉及 '+deletes.size+' 个文件或目录的删除，超过上限 '+limit+'。请先预览核对；确认是你有意删除时，可在设置调整上限后再同步。';
           this.state.lastResult='failed';summary='已停止同步：'+run.error;show(summary);
         }else{
-          show('正在同步变更…');
           await timed('transfer',()=>this.apply(p,r,run));
           this.state.lastSuccess=Date.now();this.state.lastResult='success';run.result='success';
           changed=new Set([...p.pending.map(o=>o.file),...p.actions.map(a=>a.id),...p.extra.dirsMake,...p.extra.dirsRemove]).size;
@@ -605,7 +604,6 @@ export default class S3Journal extends Plugin {
               if(!force&&last?.revision===revision&&Date.now()>=last.when&&Date.now()-last.when<DEEP_INTERVAL){
                 run.mirror={written:0,removed:0};return;
               }
-              show('正在更新 R2 文件目录…');
               const mirror=new Mirror(r,this.configDir);
               const viewBlob=h=>this.blob(h,r,true);
               run.mirror=await mirror.publish(revision,async()=>{
@@ -620,11 +618,11 @@ export default class S3Journal extends Plugin {
             summary=changed?'同步完成：'+changed+' 项有变更':'同步完成：没有变更';
           }catch(e){
             run.mirrorError=printable(e);run.result='warning';this.state.lastResult='warning';
-            summary='文件已同步，R2 目录未更新：'+run.mirrorError;
+            summary='文件已同步，云端文件目录未更新：'+run.mirrorError;
           }
           if(run.folderIssues||run.draftIssues){
             run.result='partial';this.state.lastResult='partial';
-            const pending=[run.folderIssues?run.folderIssues+' 个空目录未能清理':'',run.draftIssues?run.draftIssues+' 个文件有未保存的编辑，已暂缓':'',run.mirrorError?'R2 目录也未更新':''].filter(Boolean);
+            const pending=[run.folderIssues?run.folderIssues+' 个空目录未能清理':'',run.draftIssues?run.draftIssues+' 个文件有未保存的编辑，已暂缓':'',run.mirrorError?'云端文件目录也未更新':''].filter(Boolean);
             summary='同步部分完成：'+pending.join('；')+'。详情见同步历史。';
           }
           show(summary);
@@ -644,14 +642,15 @@ export default class S3Journal extends Plugin {
         this.updateBar();
         const issue=['failed','blocked','warning','partial'].includes(run.result);
         if(note)this.dismissLater(note,issue?12000:5500);
+        else if(!auto&&issue&&summary)pluginNotice(summary,12000);
         if(auto&&summary){
           if(issue){
             const last=this.lastAutoIssue;
             if(!last||last.msg!==summary||Date.now()-last.at>=10*60*1000){
-              this.lastAutoIssue={msg:summary,at:Date.now()};notice(summary,12000);
+              this.lastAutoIssue={msg:summary,at:Date.now()};pluginNotice(summary,12000);
             }
           }else if(changed||(run.mirror?.written??0)||(run.mirror?.removed??0)){
-            this.lastAutoIssue=undefined;notice(summary,5500);
+            this.lastAutoIssue=undefined;pluginNotice(summary,5500);
           }else this.lastAutoIssue=undefined;
         }
         this.netBusy=false;
@@ -807,7 +806,7 @@ export default class S3Journal extends Plugin {
     const r=this.remote();
     const files=await materialize(Object.values(this.state.remote).concat(this.state.pending),h=>this.blob(h,r), (h,b)=>this.keep(h,b));
     const rows=[...files.values()].filter(f=>this.inScope(f.path)).flatMap(f=>f.history.map(v=>({...v,path:f.path,file:f.id}))).sort((a,b)=>b.at-a.at);
-    if(!rows.length)return new Notice('还没有版本记录');
+    if(!rows.length)return pluginNotice('暂无可恢复的版本。');
     new History(this,rows).open();
   }
   async restore(x){
@@ -823,6 +822,6 @@ export default class S3Journal extends Plugin {
     this.make(this.state,x.file,'edit',x.path,Date.now(),{hash:x.hash,base:current?.hash??null});
     this.state.local[x.file]={path:x.path,hash:x.hash,deleted:false};
     await this.save();
-    new Notice('已恢复版本，可立即同步');
+    pluginNotice('版本已恢复，将在下次同步时上传。');
   }
 }
