@@ -1,0 +1,4 @@
+/* Offset only plugin-owned toasts, without moving Obsidian's other notices. */
+.journal-sync-notice {
+  translate: 0 calc(22px + 2.5rem);
+}

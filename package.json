@@ -1,0 +1,23 @@
+{
+  "name": "s3-journal",
+  "version": "0.7.0",
+  "description": "Obsidian S3-only sync with a vault-bound journal",
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild main.mjs --bundle --platform=browser --format=cjs --target=es2022 --external:obsidian --outfile=main.js --external:electron --external:node:fs/promises --external:node:os --external:node:path",
+    "test": "node --test test/*.test.mjs"
+  },
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "node-diff3": "^4.0.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0"
+  },
+  "license": "MIT"
+}

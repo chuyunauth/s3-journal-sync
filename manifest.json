@@ -1,0 +1,9 @@
+{
+  "id": "s3-journal-sync",
+  "name": "S3 Journal Sync",
+  "version": "0.7.0",
+  "minAppVersion": "1.11.4",
+  "description": "S3-only sync with an operation journal and version history.",
+  "author": "Yang Li",
+  "isDesktopOnly": true
+}
