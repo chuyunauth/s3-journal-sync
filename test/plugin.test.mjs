@@ -15,7 +15,7 @@ globalThis.DOMParser=DOMParser;
 class DesktopAdapter{}
 class F{constructor(path){this.path=path;}}
 class D extends F{}
-class N{static all=[];constructor(s){this.s=s;this.css=[];this.containerEl={classList:{add:c=>this.css.push(c)}};N.all.push(this);}setMessage(s){this.s=s;}hide(){this.hidden=true;}}
+class N{static all=[];constructor(s){this.s=s;this.messages=[s];this.css=[];this.containerEl={classList:{add:c=>this.css.push(c)}};this.messageEl={classList:{add:c=>this.css.push(c)}};N.all.push(this);}setMessage(s){this.s=s;this.messages.push(s);}hide(){this.hidden=true;}}
 class MockNode{
   constructor(tag='root',text=''){this.tag=tag;this.text=text;this.children=[];}
   createEl(tag,opt){const node=new MockNode(tag,opt?.text);this.children.push(node);return node;}
@@ -277,6 +277,7 @@ test('manual sync has no confirmation; read-only status and local history file',
   await a.p.commands.sync.callback();
   assert.equal(Modal.all.length,modals);assert.equal(a.p.state.bound,true);
   assert.match(N.all.at(-1).s,/^同步完成/);assert.ok(N.all.at(-1).css.includes('journal-sync-notice'));assert.match(a.p.barStub.text,/上次成功/);
+  assert.deepEqual(N.all.at(-1).messages,['正在同步…','同步完成：1 项有变更']);
   assert.equal(a.p.barStub.events.click,undefined);
   assert.equal(a.p.barStub.events.keydown,undefined);
   assert.equal(a.p.barStub.tabIndex,undefined);
@@ -295,6 +296,19 @@ test('manual sync has no confirmation; read-only status and local history file',
   assert.equal(a.p.state.logs[1].uploaded,1);
   assert.ok(a.p.state.logs[1].rows.some(s=>s.includes('A.md')));
 });
+test('successful preview uses only the preview dialog; failed preview still notifies',async()=>{
+  server=fakeS3();const a=await device({'A.md':'new'});
+  const before=N.all.length;
+  await a.p.commands.preview.callback();
+  assert.equal(Modal.all.at(-1).titleEl.text,'同步预览');
+  assert.equal(a.p.state.logs[0].result,'preview');
+  assert.equal(N.all.length,before);
+  server.objects.set('other.md',enc('unmanaged'));
+  await a.p.commands.preview.callback();
+  assert.equal(N.all.length,before+1);
+  assert.match(N.all.at(-1).s,/^预览失败：.*桶非空/);
+  assert.equal(server.objects.size,1);
+});
 test('unpublished edit survives restart with its original operation time',async()=>{
   server=fakeS3();const a=await device({'A.md':'base'});await a.sync();
   await a.set(FUTURE+42,'A.md','pending');
@@ -307,7 +321,31 @@ test('read-only connection test does one list, no GET object, no PUT, no binding
   server=fakeS3();const a=await device();await a.p.testConnection();
   assert.deepEqual(server.requests,[{key:'',method:'GET'}]);
   assert.equal(a.p.state.bound,false);
-  assert.match(N.all.at(-1).s,/连接成功.*未测试写入/);
+  assert.match(N.all.at(-1).s,/连接成功.*空桶.*未验证写入权限/);
+  assert.deepEqual(N.all.at(-1).css,['journal-sync-notice','journal-sync-notice-message']);
+});
+test('connection test explains an unrecognized nonempty bucket and does not touch any object',async()=>{
+  server=fakeS3();server.objects.set('已有资料/手记.md',enc('stay'));
+  const a=await device({'本地.md':'local'});await a.p.testConnection();
+  assert.match(N.all.at(-1).s,/连接成功.*暂不能同步.*桶非空.*不会导入、覆盖或删除/);
+  assert.equal(dec.decode(server.objects.get('已有资料/手记.md')),'stay');
+  assert.equal(server.objects.size,1);assert.equal(a.p.state.bound,false);
+  assert.ok(server.requests.every(x=>x.method==='GET'));
+  assert.equal(server.requests.filter(x=>x.key==='').length,1);
+});
+test('connection test recognizes an existing journal, and warns if the bound head is lost',async()=>{
+  server=fakeS3();const a=await device({'A.md':'hello'});await a.p.sync(false);
+  const b=await device();let start=server.requests.length;
+  await b.p.testConnection();
+  assert.match(N.all.at(-1).s,/已识别此插件的同步记录，可加入同步/);
+  assert.equal(b.p.state.bound,false);
+  assert.ok(server.requests.slice(start).every(x=>x.method==='GET'));
+  server.objects.delete(META_PREFIX+'head-v3.json');
+  start=server.requests.length;
+  await a.p.testConnection();
+  assert.match(N.all.at(-1).s,/暂不能同步.*已绑定的桶缺少远端索引/);
+  assert.ok(server.requests.slice(start).every(x=>x.method==='GET'));
+  assert.equal(a.p.state.bound,true);
 });
 test('edits reverted before syncing produce no new operation and no body upload',async()=>{
   server=fakeS3();const a=await device({'A.md':'hello world'});await a.p.sync(false);
@@ -456,6 +494,8 @@ test('settings has auto region and no configuration sync, prefix or path-style c
   assert.equal(rows.some(r=>r.name.includes('前缀')||r.name.includes('寻址')),false);
   assert.equal(rows.flatMap(r=>r.widgets).filter(w=>w.kind==='toggle').length,0);
   assert.ok(rows.some(r=>r.widgets.some(w=>w.text==='同步历史')));
+  assert.ok(rows.some(r=>r.name==='存储桶名称'));
+  assert.match(rows.find(r=>r.name==='单轮删除上限').desc,/文件和文件夹.*99/);
 });
 test('when another device holds the mirror lock, main sync stays available with a clear warning',async()=>{
   server=fakeS3();const a=await device({'A.md':'first'});await a.p.sync(false);
